@@ -1,0 +1,27 @@
+{
+  "name": "recettes-de-familles",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "convex": "convex dev",
+    "import-recettes": "convex import --table recipes --format jsonArray --append data/recipes.json"
+  },
+  "dependencies": {
+    "convex": "^1.41.0",
+    "jszip": "^3.10.1",
+    "pdfjs-dist": "^5.4.149",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "typescript": "^5.8.3",
+    "vite": "^7.0.0"
+  }
+}

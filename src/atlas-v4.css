@@ -1,0 +1,19 @@
+/* Style « moderne doux » : typo nette (Fraunces + Inter Tight), formes arrondies. */
+.atlas {
+  --f-display: "Fraunces", Georgia, serif;
+  --f-body: "Inter Tight", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+.atlas .eyebrow, .atlas .card .origin, .atlas .mast-meta, .atlas .count, .atlas .facts, .atlas .btn,
+.atlas .modes button, .atlas .filter-toggle, .atlas .daily .meta { font-size: 12px; letter-spacing: .12em; font-weight: 600; }
+.atlas h1, .atlas h2, .atlas h3 { font-weight: 560; font-variation-settings: "SOFT" 50, "WONK" 0; letter-spacing: -.02em; }
+.atlas .masthead h1 { font-weight: 600; letter-spacing: -.035em; }
+.atlas .mast-meta { border-top: 1px solid var(--ink); }
+.atlas .card { border-radius: 14px; }
+.atlas .card::after, .atlas .daily::before { display: none; }
+.atlas .daily { border-radius: 18px; }
+.atlas .btn, .atlas .chip, .atlas .fchip, .atlas .search { border-radius: 999px; }
+.atlas dialog { border-radius: 18px; }
+.atlas ol.steps li::before { content: counter(s) "."; font-weight: 600; }
+.atlas .card h3 { font-size: 22px; }
