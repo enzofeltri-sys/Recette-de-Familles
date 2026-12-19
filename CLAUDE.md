@@ -5,15 +5,15 @@ Livre de recettes familial : idée du jour, recherche par nom, saison et ingréd
 ## Pile technique
 - Vite + React 19 + TypeScript (`src/`). Toute l'interface est dans `src/App.tsx`, les utilitaires dans `src/lib/recipe-utils.ts`.
 - Styles : `src/atlas.css` (thème néoclassique : pierre, terracotta, laiton) puis `src/atlas-v4.css` (surcouche « moderne doux » : polices Fraunces + Inter Tight, formes arrondies). Tout est sous la classe `.atlas`. Polices chargées dans `index.html`.
-- Base de données : Supabase (projet `recettes-de-familles`, id `olfzgbtzvqqrnuoyfrcf`, région eu-west-3). Schéma dans `supabase/migrations/`. Table `public.recipes` en lecture publique (RLS) ; aucune écriture directe : tout passe par les fonctions SQL `check_code`, `save_recipe`, `remove_recipe` (security definer) qui vérifient le code famille rangé dans `private.settings` (clé `family_code`), schéma non exposé par l'API. La colonne de description s'appelle `descr` (`desc` est un mot réservé) ; `src/lib/db.ts` fait la correspondance avec les champs de l'interface (`desc`, `_id`).
-- Accès depuis l'interface : `src/lib/db.ts` (client supabase-js, `useRecipes` avec mise à jour en direct via Realtime, `saveRecipe`, `removeRecipe`, `checkCode`, `readRecipes`).
+- Base de données : Supabase (projet `recettes-de-familles`, id `olfzgbtzvqqrnuoyfrcf`, région eu-west-3). Schéma dans `supabase/migrations/`. Table `public.recipes` sans aucun accès direct (RLS, ni lecture ni écriture) : tout passe par les fonctions SQL `check_code`, `list_recipes`, `save_recipe`, `remove_recipe` (security definer) qui vérifient le code famille rangé dans `private.settings` (clé `family_code`), schéma non exposé par l'API. La colonne de description s'appelle `descr` (`desc` est un mot réservé) ; `src/lib/db.ts` fait la correspondance avec les champs de l'interface (`desc`, `_id`).
+- Accès depuis l'interface : `src/lib/db.ts` (client supabase-js, `useRecipes` qui recharge après chaque modification, au retour sur l'onglet et toutes les 30 s, `saveRecipe`, `removeRecipe`, `checkCode`, `readRecipes`).
 - Fonction Edge `extract` (`supabase/functions/extract/index.ts`, verify_jwt désactivé car elle vérifie le code famille elle-même) : lecture d'une photo ou d'un texte par l'IA Gemini ; secret `GEMINI_API_KEY` (et `GEMINI_MODEL` en option).
 - Hébergement : GitHub Pages, via `.github/workflows/deploy.yml` à chaque push sur `main`.
 
 ## Règles
 - Pas de couleur bleu canard / turquoise (la famille n'aime pas). Garder terracotta, laiton, pierre.
 - Le titre s'écrit « Recettes de Familles » (F majuscule, s final). Logo : cocotte (`public/favicon.svg`).
-- Les modifications de recettes demandent le code famille (`private.settings`, clé `family_code`, comparé sans tenir compte des majuscules).
+- Le site entier est réservé à la famille : un écran demande le code famille avant d'afficher quoi que ce soit, et ajouter, modifier ou supprimer le redemande côté serveur (`private.settings`, clé `family_code`, comparé sans tenir compte des majuscules).
 - Favoris, liste de courses et code famille sont gardés dans le navigateur (localStorage : `atlas-favs`, `atlas-courses`, `atlas-code`).
 - Les identifiants des recettes reprises de l'ancienne base Convex sont conservés (favoris déjà enregistrés sur les téléphones).
 

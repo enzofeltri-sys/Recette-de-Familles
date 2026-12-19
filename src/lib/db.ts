@@ -1,4 +1,4 @@
-// Accès à la base Supabase : lecture publique des recettes, écritures via des fonctions SQL
+// Accès à la base Supabase : lecture et écritures passent par des fonctions SQL
 // qui vérifient le code famille côté serveur (voir supabase/migrations/).
 import { useEffect, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
@@ -44,28 +44,43 @@ function clean(r: RecipeInput): RecipeInput {
   }
 }
 
-async function fetchAll(): Promise<Recipe[]> {
-  const { data, error } = await supabase.from('recipes').select('*').order('created_at', { ascending: false }).limit(5000)
+const CHANGED = 'recipes-changed'
+const notifyChanged = () => window.dispatchEvent(new Event(CHANGED))
+
+async function fetchAll(code: string): Promise<Recipe[]> {
+  const { data, error } = await supabase.rpc('list_recipes', { code })
   if (error) throw error
-  return (data as Row[]).map(fromRow)
+  const res = data as { ok: boolean; recipes?: Row[] }
+  if (!res.ok) throw new Error('code')
+  return (res.recipes ?? []).map(fromRow)
 }
 
-// Liste des recettes, tenue à jour en direct quand quelqu'un ajoute, modifie ou supprime.
+// Liste des recettes (il faut le code famille). Rechargée après chaque modification faite ici,
+// quand on revient sur l'onglet, et toutes les 30 secondes pour voir les ajouts des autres.
 // undefined tant que le premier chargement n'est pas fini.
-export function useRecipes(): Recipe[] | undefined {
+export function useRecipes(code: string | null, onBadCode: () => void): Recipe[] | undefined {
   const [list, setList] = useState<Recipe[] | undefined>(undefined)
   useEffect(() => {
+    setList(undefined)
+    if (!code) return
     let alive = true
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const load = () => fetchAll().then((l) => { if (alive) setList(l) }).catch(() => { if (alive) timer = setTimeout(load, 5000) })
+    let retry: ReturnType<typeof setTimeout> | undefined
+    const load = () => fetchAll(code).then((l) => { if (alive) setList(l) }).catch((e: unknown) => {
+      if (!alive) return
+      if (e instanceof Error && e.message === 'code') onBadCode()
+      else { clearTimeout(retry); retry = setTimeout(load, 5000) }
+    })
     load()
-    const channel = supabase.channel('recipes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'recipes' }, () => { clearTimeout(timer); timer = setTimeout(load, 300) })
-      .subscribe()
+    const every = setInterval(() => { if (document.visibilityState === 'visible') load() }, 30000)
     const onVisible = () => { if (document.visibilityState === 'visible') load() }
     document.addEventListener('visibilitychange', onVisible)
-    return () => { alive = false; clearTimeout(timer); supabase.removeChannel(channel); document.removeEventListener('visibilitychange', onVisible) }
-  }, [])
+    window.addEventListener(CHANGED, load)
+    return () => {
+      alive = false; clearTimeout(retry); clearInterval(every)
+      document.removeEventListener('visibilitychange', onVisible); window.removeEventListener(CHANGED, load)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [code])
   return list
 }
 
@@ -78,12 +93,14 @@ export async function checkCode(code: string): Promise<boolean> {
 export async function saveRecipe(code: string, recipe: RecipeInput, id?: string): Promise<Result> {
   const { data, error } = await supabase.rpc('save_recipe', { code, recipe: clean(recipe), recipe_id: id ?? null })
   if (error) throw error
+  if ((data as Result).ok) notifyChanged()
   return data as Result
 }
 
 export async function removeRecipe(code: string, id: string): Promise<{ ok: boolean; error?: string }> {
   const { data, error } = await supabase.rpc('remove_recipe', { code, recipe_id: id })
   if (error) throw error
+  if ((data as { ok: boolean }).ok) notifyChanged()
   return data as { ok: boolean; error?: string }
 }
 

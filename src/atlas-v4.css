@@ -17,3 +17,8 @@
 .atlas dialog { border-radius: 18px; }
 .atlas ol.steps li::before { content: counter(s) "."; font-weight: 600; }
 .atlas .card h3 { font-size: 22px; }
+/* Écran d'entrée (code famille) */
+.atlas .masthead.gate { padding-bottom: 8px; }
+.atlas .gate-box { width: min(440px, 100%); margin: 8px auto 64px; background: var(--sheet); border-radius: 18px; box-shadow: 0 30px 80px -30px hsl(0 0% 0% / .35); }
+.atlas .gate-box .sheet { max-height: none; }
+.atlas .gate-wait { padding: 32px; text-align: center; color: var(--muted); }

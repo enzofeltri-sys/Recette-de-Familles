@@ -37,11 +37,13 @@ function Modal({ open, onClose, className, labelledBy, children }: { open: boole
 }
 
 export default function App() {
-  const recipes = useRecipes()
   const [mounted, setMounted] = useState(false)
   const [code, setCode] = useState('')
   const [editor, setEditor] = useState(false)
   const [favs, setFavs] = useState<Set<string>>(new Set())
+  const [checking, setChecking] = useState(true)
+  const lock = () => { setEditor(false); setCode(''); lsSet(CODE_KEY, null) }
+  const recipes = useRecipes(editor ? code : null, lock)
 
   const [mode, setMode] = useState<'text' | 'fridge'>('text')
   const [q, setQ] = useState('')
@@ -90,8 +92,10 @@ export default function App() {
     const saved = lsGet(CODE_KEY)
     if (saved) {
       setCode(saved)
-      checkCode(saved).then((ok) => { if (ok) setEditor(true); else lsSet(CODE_KEY, null) }).catch(() => undefined)
-    }
+      checkCode(saved).then((ok) => { if (ok) setEditor(true); else lsSet(CODE_KEY, null) })
+        .catch(() => setEditor(true)) // hors connexion : on garde le code, le chargement réessaiera
+        .finally(() => setChecking(false))
+    } else setChecking(false)
     const m = location.hash.match(/^#recette-([A-Za-z0-9_-]+)$/)
     if (m) setOpenId(m[1])
   }, [])
@@ -165,6 +169,24 @@ export default function App() {
   else if (type !== 'Toutes') title = type
   else if (season !== 'Toutes') title = 'Recettes de ' + (season === 'ete' ? 'l’été' : season === 'automne' ? 'l’automne' : season === 'hiver' ? 'l’hiver' : 'printemps')
 
+  if (!editor) return (
+    <div className="atlas">
+      <div className="wrap">
+        <header className="masthead gate">
+          <img className="mast-logo" src={import.meta.env.BASE_URL + 'favicon.svg'} alt="" width="64" height="64" />
+          <h1>Recettes <em>de</em> Familles</h1>
+          <Ornament />
+          <p className="mast-sub">Recettes de la maison, réunies et classées pour toute la famille.</p>
+        </header>
+        <div className="gate-box">
+          {checking ? <p className="gate-wait">Chargement…</p> : (
+            <CodeForm gate onClose={() => undefined} onOk={(c) => { setCode(c); setEditor(true); lsSet(CODE_KEY, c) }} />
+          )}
+        </div>
+      </div>
+    </div>
+  )
+
   return (
     <div className="atlas">
       <div className="wrap">
@@ -182,10 +204,8 @@ export default function App() {
             <button className="btn btn-line" type="button" onClick={() => setShopOpen(true)}>Liste de courses{mounted && shop.filter((x) => !x.done).length ? ` · ${shop.filter((x) => !x.done).length}` : ''}</button>
             <button className="btn btn-teal" type="button" onClick={startAdd}>Ajouter une recette</button>
           </div>
-          {editor && (
-            <span className="editor-badge">Mode famille activé
-              <button type="button" className="linkbtn" onClick={() => { setEditor(false); setCode(''); lsSet(CODE_KEY, null) }}>Quitter</button></span>
-          )}
+          <span className="editor-badge">Code famille retenu sur cet appareil
+            <button type="button" className="linkbtn" onClick={lock}>Se déconnecter</button></span>
         </header>
 
         <section className="daily" aria-label="Idée du jour">
@@ -325,7 +345,7 @@ export default function App() {
       <Modal open={formOpen} onClose={() => setFormOpen(false)} labelledBy="add-title">
         <RecipeForm code={code} editing={editing} onClose={() => setFormOpen(false)}
           onSaved={(id) => { setFormOpen(false); setTimeout(() => openRecipe(id), 250) }}
-          onBadCode={() => { setEditor(false); lsSet(CODE_KEY, null); setFormOpen(false); setCodeOpen(true) }} />
+          onBadCode={() => { setFormOpen(false); lock() }} />
       </Modal>
     </div>
   )
@@ -421,7 +441,7 @@ function RecipeSheet({ r, fav, onFav, onClose, have, editor, code, onEdit, onNee
   )
 }
 
-function CodeForm({ onClose, onOk }: { onClose: () => void; onOk: (code: string) => void }) {
+function CodeForm({ onClose, onOk, gate }: { onClose: () => void; onOk: (code: string) => void; gate?: boolean }) {
   const [value, setValue] = useState('')
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
@@ -429,8 +449,9 @@ function CodeForm({ onClose, onOk }: { onClose: () => void; onOk: (code: string)
     <div className="sheet">
       <div className="sheet-head">
         <div className="t"><div className="eyebrow">Accès famille</div><h2 id="code-title">Code famille</h2>
-          <p>Pour ajouter ou modifier une recette, entrez le code que la famille s’est partagé. Il est retenu sur cet appareil.</p></div>
-        <div className="sheet-tools"><button className="icon-btn" type="button" aria-label="Fermer" onClick={onClose}>×</button></div>
+          <p>{gate ? 'Le livre est réservé à la famille. Entrez le code que la famille s’est partagé : il est retenu sur cet appareil.'
+            : 'Pour ajouter ou modifier une recette, entrez le code que la famille s’est partagé. Il est retenu sur cet appareil.'}</p></div>
+        {!gate && <div className="sheet-tools"><button className="icon-btn" type="button" aria-label="Fermer" onClick={onClose}>×</button></div>}
       </div>
       <div className="scroll">
         <form className="addf" onSubmit={async (e: FormEvent) => {
@@ -444,8 +465,8 @@ function CodeForm({ onClose, onOk }: { onClose: () => void; onOk: (code: string)
           <label className="f">Code<input type="password" id="family-code" autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} autoFocus /></label>
           <p className={'form-msg' + (msg ? ' err' : '')} role="status">{msg}</p>
           <div className="form-foot">
-            <button className="btn btn-line" type="button" onClick={onClose}>Annuler</button>
-            <button className="btn btn-teal" type="submit" disabled={busy}>{busy ? 'Vérification…' : 'Continuer'}</button>
+            {!gate && <button className="btn btn-line" type="button" onClick={onClose}>Annuler</button>}
+            <button className="btn btn-teal" type="submit" disabled={busy}>{busy ? 'Vérification…' : gate ? 'Entrer' : 'Continuer'}</button>
           </div>
         </form>
       </div>
