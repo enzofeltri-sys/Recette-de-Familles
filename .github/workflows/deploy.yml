@@ -26,9 +26,10 @@ jobs:
       - run: npm ci
       - run: npm run build
         env:
-          # Adresse de la base Convex. À définir dans Settings > Secrets and variables > Actions > Variables.
-          # Par défaut : la base actuelle (créée par Macaly), pour que le site marche tout de suite.
-          VITE_CONVEX_URL: ${{ vars.VITE_CONVEX_URL || 'https://resilient-buzzard-910.eu-west-1.convex.cloud' }}
+          # Base Supabase. Par défaut : le projet « recettes-de-familles ». Pour en changer, définir ces variables
+          # dans Settings > Secrets and variables > Actions > Variables.
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_KEY: ${{ vars.VITE_SUPABASE_KEY }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

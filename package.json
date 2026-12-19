@@ -5,12 +5,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview",
-    "convex": "convex dev",
-    "import-recettes": "convex import --table recipes --format jsonArray --append data/recipes.json"
+    "preview": "vite preview"
   },
   "dependencies": {
-    "convex": "^1.41.0",
+    "@supabase/supabase-js": "^2.120.1",
     "jszip": "^3.10.1",
     "pdfjs-dist": "^5.4.149",
     "react": "^19.1.0",

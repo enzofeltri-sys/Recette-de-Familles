@@ -1,22 +1,19 @@
 # Recettes de Familles
 
-Le livre de recettes de la famille. Voir `CLAUDE.md` pour le détail technique.
+Le livre de recettes de la famille : https://enzofeltri-sys.github.io/Recette-de-Familles/
 
-## Mise en ligne (une seule fois)
+Voir `CLAUDE.md` pour le détail technique.
 
-### Étape 1 — Le site sur GitHub Pages (5 minutes)
-1. Créez un dépôt GitHub **public** (par ex. `recettes-de-familles`) et poussez ce dossier sur la branche `main`.
-2. Dans le dépôt : **Settings → Pages → Build and deployment → Source : GitHub Actions**.
-3. Le site se publie tout seul (onglet **Actions**) à l'adresse https://enzofeltri-sys.github.io/Recette-de-Familles/.
+## Comment ça marche
+- **Le site** est publié sur GitHub Pages, automatiquement à chaque modification de la branche `main` (onglet **Actions**).
+- **Les recettes** sont dans une base Supabase (projet « recettes-de-familles »). Tout le monde peut les lire ; ajouter,
+  modifier ou supprimer demande le code famille, vérifié par la base elle-même.
+- **La lecture des photos et fichiers** passe par la fonction Supabase `extract`, qui appelle l'IA Gemini.
 
-À ce stade, le site utilise encore la base de recettes créée par Macaly : tout marche (lecture, ajout avec le code famille, photo).
+## Réglages (dans le tableau de bord Supabase)
+- **Code famille** : SQL Editor →
+  `insert into private.settings (key, value) values ('family_code', 'VOTRE-CODE') on conflict (key) do update set value = excluded.value;`
+- **Lecture des photos** : Edge Functions → Secrets → `GEMINI_API_KEY`, une clé gratuite créée sur https://aistudio.google.com/apikey.
 
-### Étape 2 — Votre propre base Convex (recommandé, gratuit)
-Pour ne plus dépendre de Macaly du tout :
-1. `npx convex dev` : connectez-vous (avec GitHub) et créez un projet « recettes-de-familles ».
-2. Sur https://dashboard.convex.dev, dans le projet → **Settings → Environment Variables**, ajoutez :
-   - `FAMILY_CODE` : le code famille ;
-   - `GEMINI_API_KEY` : une clé gratuite créée sur https://aistudio.google.com/apikey (pour lire photos et fichiers).
-3. `npx convex deploy` puis `npx convex import --prod --table recipes --format jsonArray --append data/recipes.json`.
-4. Copiez l'URL de production (`https://xxx.convex.cloud`) dans GitHub : **Settings → Secrets and variables → Actions → Variables → New variable** `VITE_CONVEX_URL`.
-5. Relancez la publication (onglet **Actions → Publier sur GitHub Pages → Run workflow**).
+## Sauvegarde
+`data/recipes.json` contient une copie des 289 recettes (export du 15 novembre 2026).

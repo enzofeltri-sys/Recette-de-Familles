@@ -5,22 +5,21 @@ Livre de recettes familial : idée du jour, recherche par nom, saison et ingréd
 ## Pile technique
 - Vite + React 19 + TypeScript (`src/`). Toute l'interface est dans `src/App.tsx`, les utilitaires dans `src/lib/recipe-utils.ts`.
 - Styles : `src/atlas.css` (thème néoclassique : pierre, terracotta, laiton) puis `src/atlas-v4.css` (surcouche « moderne doux » : polices Fraunces + Inter Tight, formes arrondies). Tout est sous la classe `.atlas`. Polices chargées dans `index.html`.
-- Base de données et serveur : Convex (`convex/`). `recipes.ts` (list, checkCode, create, update, remove, importMany), `extract.ts` (lecture d'une photo ou d'un texte par l'IA Gemini).
+- Base de données : Supabase (projet `recettes-de-familles`, id `olfzgbtzvqqrnuoyfrcf`, région eu-west-3). Schéma dans `supabase/migrations/`. Table `public.recipes` en lecture publique (RLS) ; aucune écriture directe : tout passe par les fonctions SQL `check_code`, `save_recipe`, `remove_recipe` (security definer) qui vérifient le code famille rangé dans `private.settings` (clé `family_code`), schéma non exposé par l'API. La colonne de description s'appelle `descr` (`desc` est un mot réservé) ; `src/lib/db.ts` fait la correspondance avec les champs de l'interface (`desc`, `_id`).
+- Accès depuis l'interface : `src/lib/db.ts` (client supabase-js, `useRecipes` avec mise à jour en direct via Realtime, `saveRecipe`, `removeRecipe`, `checkCode`, `readRecipes`).
+- Fonction Edge `extract` (`supabase/functions/extract/index.ts`, verify_jwt désactivé car elle vérifie le code famille elle-même) : lecture d'une photo ou d'un texte par l'IA Gemini ; secret `GEMINI_API_KEY` (et `GEMINI_MODEL` en option).
 - Hébergement : GitHub Pages, via `.github/workflows/deploy.yml` à chaque push sur `main`.
 
 ## Règles
 - Pas de couleur bleu canard / turquoise (la famille n'aime pas). Garder terracotta, laiton, pierre.
 - Le titre s'écrit « Recettes de Familles » (F majuscule, s final). Logo : cocotte (`public/favicon.svg`).
-- Les modifications de recettes demandent le code famille (variable Convex `FAMILY_CODE`, comparée sans tenir compte des majuscules).
+- Les modifications de recettes demandent le code famille (`private.settings`, clé `family_code`, comparé sans tenir compte des majuscules).
 - Favoris, liste de courses et code famille sont gardés dans le navigateur (localStorage : `atlas-favs`, `atlas-courses`, `atlas-code`).
-- `convex/_generated/` est régénéré par `npx convex dev` ; il faut le committer.
+- Les identifiants des recettes reprises de l'ancienne base Convex sont conservés (favoris déjà enregistrés sur les téléphones).
 
 ## Commandes
-- `npm install` puis `npm run dev` : site en local (il faut `VITE_CONVEX_URL` dans `.env.local`).
+- `npm install` puis `npm run dev` : site en local (relié par défaut à la base Supabase de production ; `VITE_SUPABASE_URL` / `VITE_SUPABASE_KEY` pour en changer).
 - `npm run build` : vérification TypeScript + build dans `dist/`.
-- `npx convex dev` : relie le dossier à un projet Convex et envoie les fonctions.
-- `npx convex deploy` : envoie les fonctions sur la base de production.
-- `npm run import-recettes` : importe `data/recipes.json` (les 289 recettes) dans la base Convex configurée.
 
 ## Données
 `data/recipes.json` est une sauvegarde complète des 289 recettes exportées le 15 novembre 2026.

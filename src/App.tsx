@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
-import { api } from '../convex/_generated/api'
-import type { Doc, Id } from '../convex/_generated/dataModel'
+import { checkCode, readRecipes, removeRecipe, saveRecipe, useRecipes } from './lib/db'
+import type { Recipe } from './lib/db'
 import './atlas.css'
 import './atlas-v4.css'
 import {
@@ -12,7 +11,6 @@ import {
 import type { RecipeInput } from './lib/recipe-utils'
 
 
-type Recipe = Doc<'recipes'>
 type ShopItem = { id: string; n: string; q: number | null; u: string; from: string[]; done: boolean }
 const CODE_KEY = 'atlas-code'
 const FAV_KEY = 'atlas-favs'
@@ -39,8 +37,7 @@ function Modal({ open, onClose, className, labelledBy, children }: { open: boole
 }
 
 export default function App() {
-  const recipes = useQuery(api.recipes.list)
-  const convex = useConvex()
+  const recipes = useRecipes()
   const [mounted, setMounted] = useState(false)
   const [code, setCode] = useState('')
   const [editor, setEditor] = useState(false)
@@ -93,11 +90,11 @@ export default function App() {
     const saved = lsGet(CODE_KEY)
     if (saved) {
       setCode(saved)
-      convex.query(api.recipes.checkCode, { code: saved }).then((ok) => { if (ok) setEditor(true); else lsSet(CODE_KEY, null) }).catch(() => undefined)
+      checkCode(saved).then((ok) => { if (ok) setEditor(true); else lsSet(CODE_KEY, null) }).catch(() => undefined)
     }
     const m = location.hash.match(/^#recette-([A-Za-z0-9_-]+)$/)
     if (m) setOpenId(m[1])
-  }, [convex])
+  }, [])
 
   const list = recipes ?? []
   const byId = (id: string | null) => list.find((r) => r._id === id) ?? null
@@ -356,7 +353,6 @@ function RecipeSheet({ r, fav, onFav, onClose, have, editor, code, onEdit, onNee
   const [done, setDone] = useState<Set<number>>(new Set())
   const [confirm, setConfirm] = useState(false)
   const [msg, setMsg] = useState('')
-  const remove = useMutation(api.recipes.remove)
   const k = servings / r.p
   const toggle = (i: number) => { const n = new Set(done); if (n.has(i)) n.delete(i); else n.add(i); setDone(n) }
   return (
@@ -413,7 +409,7 @@ function RecipeSheet({ r, fav, onFav, onClose, have, editor, code, onEdit, onNee
           </>) : (<>
             <span>Supprimer « {r.nom} » pour tout le monde ?</span>
             <button className="btn btn-danger" type="button" onClick={async () => {
-              const res = await remove({ code, id: r._id }).catch(() => null)
+              const res = await removeRecipe(code, r._id).catch(() => null)
               if (res && res.ok) onClose(); else setMsg('Suppression refusée. Vérifiez le code famille.')
             }}>Oui, supprimer</button>
             <button className="btn btn-line" type="button" onClick={() => setConfirm(false)}>Non</button>
@@ -426,7 +422,6 @@ function RecipeSheet({ r, fav, onFav, onClose, have, editor, code, onEdit, onNee
 }
 
 function CodeForm({ onClose, onOk }: { onClose: () => void; onOk: (code: string) => void }) {
-  const convex = useConvex()
   const [value, setValue] = useState('')
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
@@ -442,7 +437,7 @@ function CodeForm({ onClose, onOk }: { onClose: () => void; onOk: (code: string)
           e.preventDefault()
           if (!value.trim()) return
           setBusy(true); setMsg('')
-          const ok = await convex.query(api.recipes.checkCode, { code: value.trim() }).catch(() => false)
+          const ok = await checkCode(value.trim()).catch(() => false)
           setBusy(false)
           if (ok) onOk(value.trim()); else setMsg('Ce code n’est pas le bon. Demandez-le à la personne qui gère le livre.')
         }}>
@@ -461,11 +456,9 @@ function CodeForm({ onClose, onOk }: { onClose: () => void; onOk: (code: string)
 type Found = RecipeInput & { done?: boolean; keep: boolean }
 
 function RecipeForm({ code, editing, onClose, onSaved, onBadCode }: {
-  code: string; editing: Recipe | null; onClose: () => void; onSaved: (id: Id<'recipes'>) => void; onBadCode: () => void
+  code: string; editing: Recipe | null; onClose: () => void; onSaved: (id: string) => void; onBadCode: () => void
 }) {
-  const create = useMutation(api.recipes.create)
-  const update = useMutation(api.recipes.update)
-  const read = useAction(api.extract.read)
+  const read = readRecipes
   const blank = { nom: '', auteur: '', cat: 'Spécialités', type: 'Plat', p: '4', t: '45', d: '1', s: ALL_SEASONS, veg: false, ing: '', e: '', desc: '', tip: '' }
   const fromRecipe = (r: RecipeInput) => ({
     nom: r.nom, auteur: r.auteur, cat: catOf(r), type: r.type, p: String(r.p), t: String(r.t), d: String(r.d), s: r.s, veg: r.veg,
@@ -497,7 +490,7 @@ function RecipeForm({ code, editing, onClose, onSaved, onBadCode }: {
     if (!recipe) { setMsg({ text: 'Il faut au moins un nom, un ingrédient et une étape de préparation.', err: true }); return }
     setSaving(true); setMsg({ text: 'Enregistrement…' })
     try {
-      const res = editing ? await update({ code, id: editing._id, recipe }) : await create({ code, recipe })
+      const res = await saveRecipe(code, recipe, editing?._id)
       if (res.ok) onSaved(res.id)
       else if (res.error === 'code') onBadCode()
       else setMsg({ text: 'Impossible d’enregistrer cette recette.', err: true })
@@ -567,7 +560,7 @@ function RecipeForm({ code, editing, onClose, onSaved, onBadCode }: {
     for (const r of pick) {
       setImp({ text: `Enregistrement ${ok + 1} sur ${pick.length}…`, busy: true })
       const { keep: _k, done: _d, ...recipe } = r
-      const res = await create({ code, recipe }).catch(() => null)
+      const res = await saveRecipe(code, recipe).catch(() => null)
       if (!res || !res.ok) { setImp({ text: `${ok} recette(s) enregistrée(s), puis l’enregistrement a échoué.`, err: true }); return }
       ok++
     }
