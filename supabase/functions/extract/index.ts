@@ -12,6 +12,22 @@ const cors = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 }
+// Choix du modèle : GEMINI_MODEL s'il est défini, sinon le modèle « flash » le plus récent proposé à cette clé
+// (Google retire régulièrement les anciens modèles). Le choix est gardé en mémoire tant que la fonction tourne.
+let chosenModel: string | null = null
+async function pickModel(key: string, exclude: string | null): Promise<string | null> {
+  const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", { headers: { "x-goog-api-key": key } })
+  if (!res.ok) { console.error("Gemini models", res.status, (await res.text()).slice(0, 300)); return null }
+  const { models = [] } = (await res.json()) as { models?: { name: string; supportedGenerationMethods?: string[] }[] }
+  const names = models
+    .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))
+    .map((m) => m.name.replace(/^models\//, ""))
+    .filter((n) => /^gemini-[\d.]+-flash(-lite)?$/.test(n) && n !== exclude)
+  const version = (n: string) => parseFloat(n.slice("gemini-".length))
+  names.sort((x, y) => version(y) - version(x) || Number(x.endsWith("-lite")) - Number(y.endsWith("-lite")))
+  return names[0] ?? null
+}
+
 const reply = (body: unknown) => new Response(JSON.stringify(body), { headers: { ...cors, "Content-Type": "application/json" } })
 
 Deno.serve(async (req) => {
@@ -32,12 +48,22 @@ Deno.serve(async (req) => {
   for (const img of (images ?? []).slice(0, 4)) parts.push({ inline_data: { mime_type: "image/jpeg", data: img } })
   if (parts.length === 1) return fail("empty")
   try {
-    const model = Deno.env.get("GEMINI_MODEL") || "gemini-2.5-flash"
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    const call = (model: string) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: { temperature: 0.1, responseMimeType: "application/json" } }),
     })
+    let model = Deno.env.get("GEMINI_MODEL") || chosenModel || (await pickModel(key, null))
+    if (!model) return fail("ai")
+    let res = await call(model)
+    if (res.status === 404) {
+      // Modèle retiré : on en choisit un autre parmi ceux proposés.
+      console.error("Gemini", model, "indisponible, choix d'un autre modèle")
+      const next = await pickModel(key, model)
+      if (next) { model = next; res = await call(model) }
+    }
+    if (res.ok) chosenModel = model
+    else console.error("Gemini", model, res.status, (await res.text()).slice(0, 500))
     if (res.status === 429 || res.status === 403) return fail("credits")
     if (!res.ok) return fail("ai")
     const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] }
@@ -46,7 +72,8 @@ Deno.serve(async (req) => {
     if (start < 0 || end < start) return reply({ ok: true, recettes: [] })
     const parsed = JSON.parse(raw.slice(start, end + 1)) as { recettes?: unknown }
     return reply({ ok: true, recettes: Array.isArray(parsed.recettes) ? parsed.recettes : [] })
-  } catch {
+  } catch (err) {
+    console.error("extract", err instanceof Error ? err.message : String(err))
     return fail("ai")
   }
 })
