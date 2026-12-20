@@ -22,4 +22,4 @@ Livre de recettes familial : idée du jour, recherche par nom, saison et ingréd
 - `npm run build` : vérification TypeScript + build dans `dist/`.
 
 ## Données
-`data/recipes.json` est une sauvegarde complète des 289 recettes exportées le 15 novembre 2026.
+Le dépôt est public : n'y mettre aucune recette ni export de la base (le site et les données sont réservés à la famille). Les recettes ne sont que dans Supabase.

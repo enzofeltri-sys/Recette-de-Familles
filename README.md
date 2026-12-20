@@ -16,4 +16,5 @@ Voir `CLAUDE.md` pour le détail technique.
 - **Lecture des photos** : Edge Functions → Secrets → `GEMINI_API_KEY`, une clé gratuite créée sur https://aistudio.google.com/apikey.
 
 ## Sauvegarde
-`data/recipes.json` contient une copie des 289 recettes (export du 15 novembre 2026).
+Les recettes ne sont gardées que dans Supabase (aucune copie dans ce dépôt public). Pour une sauvegarde :
+tableau de bord Supabase → Table Editor → `recipes` → Export to CSV.
