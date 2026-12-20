@@ -520,50 +520,71 @@ function RecipeForm({ code, editing, onClose, onSaved, onBadCode }: {
     } finally { setSaving(false) }
   }
 
-  const runImport = async (files: FileList | null, kind: 'photo' | 'file') => {
-    if (!files || !files.length) return
+  // Plusieurs photos et fichiers à la fois, mélangés : les photos sont lues par paquets de 4
+  // (une recette sur plusieurs pages reste ensemble), chaque fichier séparément.
+  const runImport = async (list: FileList | null) => {
+    if (!list || !list.length) return
     setFound([])
-    const first = files[0]
-    const isImg = kind === 'photo' || first.type.startsWith('image/')
+    const all = Array.from(list)
+    const isImg = (f: File) => f.type.startsWith('image/') || /\.(jpe?g|png|heic|heif|webp|gif)$/i.test(f.name)
+    const photos = all.filter(isImg)
+    const docs = all.filter((f) => !isImg(f))
+    const skipped: string[] = []
+    const failed: string[] = []
     try {
       let results: unknown[] = []
-      if (isImg) {
-        setImp({ text: 'Préparation de la photo…', busy: true })
+      const groups: File[][] = []
+      for (let n = 0; n < photos.length; n += 4) groups.push(photos.slice(n, n + 4))
+      const steps = groups.length + docs.length
+      let step = 0
+      const progress = (what: string) => {
+        step++
+        setImp({ text: what + (steps > 1 ? ` (${step} sur ${steps})` : '') + '…', busy: true })
+      }
+      for (const g of groups) {
+        progress(photos.length > 1 ? 'Lecture des photos' : 'Lecture de la photo')
         const imgs: string[] = []
-        for (const file of Array.from(files).slice(0, 4)) imgs.push(await prepImage(file))
-        setImp({ text: imgs.length > 1 ? 'Lecture des photos…' : 'Lecture de la photo…', busy: true })
+        for (const file of g) {
+          try { imgs.push(await prepImage(file)) } catch { failed.push(file.name) }
+        }
+        if (!imgs.length) continue
         const res = await read({ code, images: imgs })
         if (!res.ok) throw new Error(res.error)
-        results = res.recettes
-      } else {
-        setImp({ text: 'Ouverture du fichier…', busy: true })
-        const name = first.name.toLowerCase()
-        let text: string
-        if (name.endsWith('.docx')) text = await docxText(first)
-        else if (name.endsWith('.pdf')) text = await pdfText(first)
-        else if (name.endsWith('.doc')) { setImp({ text: 'Les anciens fichiers .doc ne sont pas lus. Dans Word, faites « Enregistrer sous » en .docx, ou prenez une photo.', err: true }); return }
-        else text = await first.text()
+        results = results.concat(res.recettes)
+      }
+      for (const file of docs) {
+        progress('Lecture de « ' + file.name + ' »')
+        const name = file.name.toLowerCase()
+        if (name.endsWith('.doc')) { skipped.push(file.name); continue }
+        let text = ''
+        try {
+          if (name.endsWith('.docx')) text = await docxText(file)
+          else if (name.endsWith('.pdf')) text = await pdfText(file)
+          else text = await file.text()
+        } catch { failed.push(file.name); continue }
         text = text.trim()
-        if (!text) { setImp({ text: 'Ce fichier ne contient pas de texte lisible. S’il s’agit d’un scan, prenez plutôt une photo de chaque page.', err: true }); return }
-        const parts = chunks(text, 12000)
-        for (let n = 0; n < parts.length; n++) {
-          setImp({ text: 'Lecture du fichier' + (parts.length > 1 ? ` (partie ${n + 1} sur ${parts.length})` : '') + '…', busy: true })
-          const res = await read({ code, text: parts[n] })
+        if (!text) { failed.push(file.name); continue }
+        for (const part of chunks(text, 12000)) {
+          const res = await read({ code, text: part })
           if (!res.ok) throw new Error(res.error)
           results = results.concat(res.recettes)
         }
       }
+      const notes = [
+        skipped.length ? `Les anciens fichiers .doc ne sont pas lus (${skipped.join(', ')}) : enregistrez-les en .docx dans Word, ou prenez-les en photo.` : '',
+        failed.length ? `Illisible : ${failed.join(', ')}. Pour un scan, prenez plutôt une photo de chaque page.` : '',
+      ].filter(Boolean).join(' ')
       const seen = new Set<string>()
       const clean = results.map(cleanExtracted).filter((x): x is RecipeInput => !!x)
         .filter((r) => { const key = norm(r.nom); if (seen.has(key)) return false; seen.add(key); return true })
-      if (!clean.length) { setImp({ text: 'Aucune recette trouvée. Essayez une photo plus nette et bien éclairée, ou remplissez le formulaire à la main.', err: true }); return }
+      if (!clean.length) { setImp({ text: (notes ? notes + ' ' : '') + 'Aucune recette trouvée. Essayez une photo plus nette et bien éclairée, ou remplissez le formulaire à la main.', err: true }); return }
       if (clean.length === 1) {
         setF(fromRecipe(clean[0]))
-        setImp({ text: `Recette trouvée : « ${clean[0].nom} ». Relisez le formulaire ci-dessous puis enregistrez.` })
+        setImp({ text: `Recette trouvée : « ${clean[0].nom} ». Relisez le formulaire ci-dessous puis enregistrez.` + (notes ? ' ' + notes : '') })
         return
       }
       setFound(clean.map((r) => ({ ...r, keep: true })))
-      setImp({ text: `${clean.length} recettes trouvées. Décochez celles à ignorer, ou touchez « Vérifier » pour relire une recette dans le formulaire.` })
+      setImp({ text: `${clean.length} recettes trouvées. Décochez celles à ignorer, ou touchez « Vérifier » pour relire une recette dans le formulaire.` + (notes ? ' ' + notes : '') })
     } catch (err) {
       const c = err instanceof Error ? err.message : ''
       if (c === 'code') { onBadCode(); return }
@@ -597,13 +618,13 @@ function RecipeForm({ code, editing, onClose, onSaved, onBadCode }: {
       <div className="scroll">
         {!editing && (
           <section className="imp">
-            <div><b>Remplir avec une photo ou un fichier</b>
-              <p className="hint">Photo d’une fiche, d’une page de livre ou d’une note manuscrite, ou fichier Word (.docx), PDF ou texte. L’IA lit la recette et remplit le formulaire.</p></div>
+            <div><b>Remplir avec des photos ou des fichiers</b>
+              <p className="hint">Une ou plusieurs photos (fiches, pages de livre, notes manuscrites) et un ou plusieurs fichiers Word (.docx), PDF ou texte. L’IA lit les recettes et remplit le formulaire ; s’il y en a plusieurs, vous choisissez celles à ajouter.</p></div>
             <div className="imp-btns">
-              <button className="btn btn-teal" type="button" disabled={imp.busy} onClick={() => photoRef.current?.click()}>Ajouter une photo</button>
-              <button className="btn btn-line" type="button" disabled={imp.busy} onClick={() => fileRef.current?.click()}>Choisir un fichier</button>
-              <input ref={photoRef} type="file" accept="image/*" multiple hidden onChange={(e) => runImport(e.target.files, 'photo')} />
-              <input ref={fileRef} type="file" accept=".docx,.pdf,.txt,.md,image/*" hidden onChange={(e) => runImport(e.target.files, 'file')} />
+              <button className="btn btn-teal" type="button" disabled={imp.busy} onClick={() => photoRef.current?.click()}>Ajouter des photos</button>
+              <button className="btn btn-line" type="button" disabled={imp.busy} onClick={() => fileRef.current?.click()}>Choisir des fichiers</button>
+              <input ref={photoRef} type="file" accept="image/*" multiple hidden onChange={(e) => runImport(e.target.files)} />
+              <input ref={fileRef} type="file" accept=".docx,.doc,.pdf,.txt,.md,image/*" multiple hidden onChange={(e) => runImport(e.target.files)} />
             </div>
             {imp.text && <p className={'form-msg' + (imp.err ? ' err' : '')} role="status">{imp.busy && <span className="spin" />}{imp.text}</p>}
             {found.length > 0 && (<>

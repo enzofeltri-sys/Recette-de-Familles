@@ -12,20 +12,24 @@ const cors = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 }
-// Choix du modèle : GEMINI_MODEL s'il est défini, sinon le modèle « flash » le plus récent proposé à cette clé
-// (Google retire régulièrement les anciens modèles). Le choix est gardé en mémoire tant que la fonction tourne.
-let chosenModel: string | null = null
-async function pickModel(key: string, exclude: string | null): Promise<string | null> {
+// Choix du modèle : GEMINI_MODEL s'il est défini, sinon les modèles Gemini « flash » proposés à cette clé,
+// les « lite » d'abord (1 à 3 s pour une recette, contre 15 s à plus d'une minute pour les autres en décembre 2026),
+// du plus récent au plus ancien. Si un modèle est retiré, saturé ou trop lent, on passe au suivant.
+// Google retire régulièrement les anciens modèles : rien n'est écrit en dur.
+let candidates: string[] | null = null
+async function listCandidates(key: string): Promise<string[]> {
+  if (candidates) return candidates
   const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", { headers: { "x-goog-api-key": key } })
-  if (!res.ok) { console.error("Gemini models", res.status, (await res.text()).slice(0, 300)); return null }
+  if (!res.ok) { console.error("Gemini models", res.status, (await res.text()).slice(0, 300)); return [] }
   const { models = [] } = (await res.json()) as { models?: { name: string; supportedGenerationMethods?: string[] }[] }
   const names = models
     .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))
     .map((m) => m.name.replace(/^models\//, ""))
-    .filter((n) => /^gemini-[\d.]+-flash(-lite)?$/.test(n) && n !== exclude)
+    .filter((n) => /^gemini-[\d.]+-flash(-lite)?$/.test(n))
   const version = (n: string) => parseFloat(n.slice("gemini-".length))
-  names.sort((x, y) => version(y) - version(x) || Number(x.endsWith("-lite")) - Number(y.endsWith("-lite")))
-  return names[0] ?? null
+  names.sort((x, y) => Number(y.endsWith("-lite")) - Number(x.endsWith("-lite")) || version(y) - version(x))
+  candidates = names
+  return names
 }
 
 const reply = (body: unknown) => new Response(JSON.stringify(body), { headers: { ...cors, "Content-Type": "application/json" } })
@@ -48,22 +52,41 @@ Deno.serve(async (req) => {
   for (const img of (images ?? []).slice(0, 4)) parts.push({ inline_data: { mime_type: "image/jpeg", data: img } })
   if (parts.length === 1) return fail("empty")
   try {
-    const call = (model: string) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: { temperature: 0.1, responseMimeType: "application/json" } }),
-    })
-    let model = Deno.env.get("GEMINI_MODEL") || chosenModel || (await pickModel(key, null))
-    if (!model) return fail("ai")
-    let res = await call(model)
-    if (res.status === 404) {
-      // Modèle retiré : on en choisit un autre parmi ceux proposés.
-      console.error("Gemini", model, "indisponible, choix d'un autre modèle")
-      const next = await pickModel(key, model)
-      if (next) { model = next; res = await call(model) }
+    // Lire une recette ne demande pas de « réflexion » : on la réduit au minimum, sinon les modèles récents
+    // sont bien plus lents. Si le modèle refuse ce réglage (400), on réessaie sans.
+    const thinking = (model: string) => parseFloat(model.slice("gemini-".length)) >= 3
+      ? { thinkingLevel: "low" } : { thinkingBudget: 0 }
+    const call = async (model: string, think: boolean, timeout: number): Promise<Response> => {
+      const t0 = Date.now()
+      const generationConfig: Record<string, unknown> = { temperature: 0.1, responseMimeType: "application/json" }
+      if (think) generationConfig.thinkingConfig = thinking(model)
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({ contents: [{ role: "user", parts }], generationConfig }),
+        signal: AbortSignal.timeout(timeout),
+      })
+      console.log("Gemini", model, r.status, `${Math.round((Date.now() - t0) / 1000)} s`, `${parts.length - 1} élément(s)`)
+      if (r.status === 400 && think) return call(model, false, Math.max(5_000, timeout - (Date.now() - t0)))
+      return r
     }
-    if (res.ok) chosenModel = model
-    else console.error("Gemini", model, res.status, (await res.text()).slice(0, 500))
+    const forced = Deno.env.get("GEMINI_MODEL")
+    const list = forced ? [forced] : await listCandidates(key)
+    if (!list.length) return fail("ai")
+    const deadline = Date.now() + 130_000 // la fonction est coupée à 150 s
+    let res: Response | null = null
+    for (const model of list) {
+      const left = deadline - Date.now()
+      if (left < 5_000) break
+      try { res = await call(model, true, Math.min(45_000, left)) } catch (err) {
+        console.error("Gemini", model, err instanceof Error ? err.name : String(err)); res = null; continue
+      }
+      if (res.ok) break
+      console.error("Gemini", model, res.status, (await res.clone().text()).slice(0, 300))
+      if (res.status === 404) candidates = null // liste à relire : un modèle a été retiré
+      if (![404, 429, 500, 503, 504].includes(res.status)) break
+    }
+    if (!res) return fail("ai")
     if (res.status === 429 || res.status === 403) return fail("credits")
     if (!res.ok) return fail("ai")
     const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] }
