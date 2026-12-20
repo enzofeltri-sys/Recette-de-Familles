@@ -1,6 +1,6 @@
 # Recettes de Familles
 
-Livre de recettes familial : idée du jour, recherche par nom, saison et ingrédients, ajout de recettes (formulaire, photo ou fichier), liste de courses exportable vers Rappels (iPhone). Interface en français.
+Livre de recettes familial : idée du jour, recherche par nom, saison et ingrédients, ajout de recettes (formulaire, photos ou fichiers lus par l'IA), photo du plat, liste de courses exportable vers Rappels (iPhone). Interface en français.
 
 ## Pile technique
 - Vite + React 19 + TypeScript (`src/`). Toute l'interface est dans `src/App.tsx`, les utilitaires dans `src/lib/recipe-utils.ts`.
@@ -8,6 +8,7 @@ Livre de recettes familial : idée du jour, recherche par nom, saison et ingréd
 - Base de données : Supabase (projet `recettes-de-familles`, id `olfzgbtzvqqrnuoyfrcf`, région eu-west-3). Schéma dans `supabase/migrations/`. Table `public.recipes` sans aucun accès direct (RLS, ni lecture ni écriture) : tout passe par les fonctions SQL `check_code`, `list_recipes`, `save_recipe`, `remove_recipe` (security definer) qui vérifient le code famille rangé dans `private.settings` (clé `family_code`), schéma non exposé par l'API. La colonne de description s'appelle `descr` (`desc` est un mot réservé) ; `src/lib/db.ts` fait la correspondance avec les champs de l'interface (`desc`, `_id`).
 - Accès depuis l'interface : `src/lib/db.ts` (client supabase-js, `useRecipes` qui recharge après chaque modification, au retour sur l'onglet et toutes les 30 s, `saveRecipe`, `removeRecipe`, `checkCode`, `readRecipes`).
 - Fonction Edge `extract` (`supabase/functions/extract/index.ts`, verify_jwt désactivé car elle vérifie le code famille elle-même) : lecture d'une photo ou d'un texte par l'IA Gemini ; secret `GEMINI_API_KEY` ; le modèle « flash » le plus récent proposé à la clé est choisi automatiquement (Google retire les anciens), `GEMINI_MODEL` pour l’imposer.
+- Photos des plats : une par recette (colonne `photo` = chemin dans le stockage privé `photos`, sans aucune règle d'accès). Tout passe par la fonction Edge `photo` (`supabase/functions/photo/index.ts`, verify_jwt désactivé, vérifie le code famille) : `urls` (liens signés 7 jours), `set` (JPEG en base64, remplace l'ancienne), `remove`. Côté interface : `usePhotoUrls`, `setPhoto`, `removePhoto` dans `src/lib/db.ts` ; supprimer une recette retire aussi sa photo.
 - Hébergement : GitHub Pages, via `.github/workflows/deploy.yml` à chaque push sur `main`.
 
 ## Règles

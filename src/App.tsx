@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { checkCode, readRecipes, removeRecipe, saveRecipe, useRecipes } from './lib/db'
+import { checkCode, readRecipes, removePhoto, removeRecipe, saveRecipe, setPhoto, usePhotoUrls, useRecipes } from './lib/db'
 import type { Recipe } from './lib/db'
 import './atlas.css'
 import './atlas-v4.css'
@@ -101,6 +101,9 @@ export default function App() {
   }, [])
 
   const list = recipes ?? []
+  const photoPaths = useMemo(() => list.flatMap((r) => (r.photo ? [r.photo] : [])), [list])
+  const photoUrls = usePhotoUrls(editor ? code : null, photoPaths)
+  const photoOf = (r: Recipe | null) => (r?.photo ? photoUrls[r.photo] : undefined)
   const byId = (id: string | null) => list.find((r) => r._id === id) ?? null
 
   // Idée du jour
@@ -306,7 +309,8 @@ export default function App() {
             ) : shown.map((r) => {
               const m = mode === 'fridge' && fridge.length ? fridgeMatch(r) : null
               return (
-                <button key={r._id} className="card" type="button" onClick={() => openRecipe(r._id)}>
+                <button key={r._id} className={'card' + (photoOf(r) ? ' has-photo' : '')} type="button" onClick={() => openRecipe(r._id)}>
+                  {photoOf(r) && <img className="card-photo" src={photoOf(r)} alt="" loading="lazy" />}
                   <div className="row1">
                     <span className="origin">{catOf(r)}{r.auteur ? ' · ' + r.auteur : ''}</span>{favs.has(r._id) && <span className="fav-mark" aria-label="Favori">★</span>}</div>
                   <h3>{r.nom}</h3>
@@ -325,7 +329,7 @@ export default function App() {
       </div>
 
       <Modal open={!!current} onClose={closeRecipe} labelledBy="dlg-title">
-        {current && <RecipeSheet r={current} fav={favs.has(current._id)} onFav={() => toggleFav(current._id)} onClose={closeRecipe}
+        {current && <RecipeSheet r={current} photoUrl={photoOf(current)} fav={favs.has(current._id)} onFav={() => toggleFav(current._id)} onClose={closeRecipe}
           have={mode === 'fridge' && fridge.length ? fridgeMatch(current).have : []} editor={editor} code={code}
           onAddShop={(n) => addToShop(current, n)} onOpenShop={() => { closeRecipe(); setShopOpen(true) }}
           onEdit={() => { setEditing(current); closeRecipe(); setFormOpen(true) }}
@@ -343,7 +347,7 @@ export default function App() {
       </Modal>
 
       <Modal open={formOpen} onClose={() => setFormOpen(false)} labelledBy="add-title">
-        <RecipeForm code={code} editing={editing} onClose={() => setFormOpen(false)}
+        <RecipeForm code={code} editing={editing} editingPhoto={photoOf(editing)} onClose={() => setFormOpen(false)}
           onSaved={(id) => { setFormOpen(false); setTimeout(() => openRecipe(id), 250) }}
           onBadCode={() => { setFormOpen(false); lock() }} />
       </Modal>
@@ -364,8 +368,8 @@ function Ornament() {
   )
 }
 
-function RecipeSheet({ r, fav, onFav, onClose, have, editor, code, onEdit, onNeedCode, onAddShop, onOpenShop }: {
-  r: Recipe; fav: boolean; onFav: () => void; onClose: () => void; have: string[]; editor: boolean; code: string
+function RecipeSheet({ r, photoUrl, fav, onFav, onClose, have, editor, code, onEdit, onNeedCode, onAddShop, onOpenShop }: {
+  r: Recipe; photoUrl?: string; fav: boolean; onFav: () => void; onClose: () => void; have: string[]; editor: boolean; code: string
   onEdit: () => void; onNeedCode: () => void; onAddShop: (servings: number) => void; onOpenShop: () => void
 }) {
   const [added, setAdded] = useState(false)
@@ -377,6 +381,7 @@ function RecipeSheet({ r, fav, onFav, onClose, have, editor, code, onEdit, onNee
   const toggle = (i: number) => { const n = new Set(done); if (n.has(i)) n.delete(i); else n.add(i); setDone(n) }
   return (
     <div className="sheet">
+      {photoUrl && <img className="sheet-photo" src={photoUrl} alt={'Photo : ' + r.nom} />}
       <div className="sheet-head">
         <div className="t">
           <div className="eyebrow">{catOf(r)}{r.veg ? ' · Végétarien' : ''}</div>
@@ -429,7 +434,7 @@ function RecipeSheet({ r, fav, onFav, onClose, have, editor, code, onEdit, onNee
           </>) : (<>
             <span>Supprimer « {r.nom} » pour tout le monde ?</span>
             <button className="btn btn-danger" type="button" onClick={async () => {
-              const res = await removeRecipe(code, r._id).catch(() => null)
+              const res = await removeRecipe(code, r._id, r.photo).catch(() => null)
               if (res && res.ok) onClose(); else setMsg('Suppression refusée. Vérifiez le code famille.')
             }}>Oui, supprimer</button>
             <button className="btn btn-line" type="button" onClick={() => setConfirm(false)}>Non</button>
@@ -476,10 +481,23 @@ function CodeForm({ onClose, onOk, gate }: { onClose: () => void; onOk: (code: s
 
 type Found = RecipeInput & { done?: boolean; keep: boolean }
 
-function RecipeForm({ code, editing, onClose, onSaved, onBadCode }: {
-  code: string; editing: Recipe | null; onClose: () => void; onSaved: (id: string) => void; onBadCode: () => void
+function RecipeForm({ code, editing, editingPhoto, onClose, onSaved, onBadCode }: {
+  code: string; editing: Recipe | null; editingPhoto?: string; onClose: () => void; onSaved: (id: string) => void; onBadCode: () => void
 }) {
   const read = readRecipes
+  // Photo du plat : on garde l'actuelle, on en met une nouvelle, ou on la retire.
+  const [dish, setDish] = useState<{ mode: 'keep' | 'new' | 'remove'; data?: string }>({ mode: 'keep' })
+  const [dishMsg, setDishMsg] = useState('')
+  const dishRef = useRef<HTMLInputElement>(null)
+  const dishPreview = dish.mode === 'new' ? 'data:image/jpeg;base64,' + dish.data : dish.mode === 'keep' ? editingPhoto : undefined
+  const pickDish = async (files: FileList | null) => {
+    const file = files?.[0]
+    if (dishRef.current) dishRef.current.value = ''
+    if (!file) return
+    setDishMsg('Préparation de la photo…')
+    try { setDish({ mode: 'new', data: await prepImage(file) }); setDishMsg('') }
+    catch { setDishMsg('Cette photo n’a pas pu être ouverte. Essayez avec une autre (format JPEG ou PNG).') }
+  }
   const blank = { nom: '', auteur: '', cat: 'Spécialités', type: 'Plat', p: '4', t: '45', d: '1', s: ALL_SEASONS, veg: false, ing: '', e: '', desc: '', tip: '' }
   const fromRecipe = (r: RecipeInput) => ({
     nom: r.nom, auteur: r.auteur, cat: catOf(r), type: r.type, p: String(r.p), t: String(r.t), d: String(r.d), s: r.s, veg: r.veg,
@@ -512,7 +530,14 @@ function RecipeForm({ code, editing, onClose, onSaved, onBadCode }: {
     setSaving(true); setMsg({ text: 'Enregistrement…' })
     try {
       const res = await saveRecipe(code, recipe, editing?._id)
-      if (res.ok) onSaved(res.id)
+      if (res.ok) {
+        if (dish.mode === 'new' && dish.data) {
+          setMsg({ text: 'Envoi de la photo…' })
+          const ph = await setPhoto(code, res.id, dish.data).catch(() => ({ ok: false }))
+          if (!ph.ok) { setMsg({ text: 'La recette est enregistrée, mais pas la photo. Réessayez avec « Modifier ».', err: true }); return }
+        } else if (dish.mode === 'remove' && editing?.photo) await removePhoto(code, res.id).catch(() => undefined)
+        onSaved(res.id)
+      }
       else if (res.error === 'code') onBadCode()
       else setMsg({ text: 'Impossible d’enregistrer cette recette.', err: true })
     } catch {
@@ -666,6 +691,16 @@ function RecipeForm({ code, editing, onClose, onSaved, onBadCode }: {
             <textarea id="a-e" value={f.e} onChange={(e) => set('e', e.target.value)} placeholder={'Couper le saumon en cubes.\nCuire les carottes 10 min.'} /></label>
           <label className="f">Courte description <span className="h">Facultatif</span><input type="text" id="a-desc" value={f.desc} onChange={(e) => set('desc', e.target.value)} /></label>
           <label className="f">Astuce <span className="h">Facultatif</span><input type="text" id="a-tip" value={f.tip} onChange={(e) => set('tip', e.target.value)} /></label>
+          <div className="f dish">
+            <span>Photo du plat <span className="h">Facultatif</span></span>
+            {dishPreview && <img className="dish-preview" src={dishPreview} alt="Photo du plat" />}
+            <div className="dish-btns">
+              <button className="btn btn-line" type="button" onClick={() => dishRef.current?.click()}>{dishPreview ? 'Changer la photo' : 'Ajouter une photo du plat'}</button>
+              {dishPreview && <button className="linkbtn" type="button" onClick={() => setDish({ mode: editing?.photo ? 'remove' : 'keep' })}>Retirer la photo</button>}
+              <input ref={dishRef} type="file" accept="image/*" hidden onChange={(e) => pickDish(e.target.files)} />
+            </div>
+            {dishMsg && <p className="form-msg">{dishMsg}</p>}
+          </div>
           <p className={'form-msg' + (msg.err ? ' err' : '')} role="status">{msg.text}</p>
           <div className="form-foot">
             <button className="btn btn-line" type="button" onClick={onClose}>Annuler</button>

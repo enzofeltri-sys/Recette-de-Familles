@@ -10,16 +10,16 @@ const KEY = (import.meta.env.VITE_SUPABASE_KEY as string | undefined) || 'sb_pub
 
 export const supabase = createClient(URL, KEY)
 
-export type Recipe = RecipeInput & { _id: string; createdAt: number; updatedAt: number }
+export type Recipe = RecipeInput & { _id: string; createdAt: number; updatedAt: number; photo: string | null }
 type Row = {
   id: string; nom: string; auteur: string; type: string; cat: string | null; p: number; t: number; d: number; s: string[]
-  veg: boolean; descr: string; tip: string; ing: Ing[]; e: string[]; created_at: number; updated_at: number
+  veg: boolean; descr: string; tip: string; ing: Ing[]; e: string[]; created_at: number; updated_at: number; photo: string | null
 }
 type Result = { ok: true; id: string } | { ok: false; error: string }
 
 const fromRow = (r: Row): Recipe => ({
   _id: r.id, nom: r.nom, auteur: r.auteur, type: r.type, cat: r.cat ?? undefined, p: r.p, t: r.t, d: r.d, s: r.s, veg: r.veg,
-  desc: r.descr, tip: r.tip, ing: r.ing, e: r.e, createdAt: Number(r.created_at), updatedAt: Number(r.updated_at),
+  desc: r.descr, tip: r.tip, ing: r.ing, e: r.e, createdAt: Number(r.created_at), updatedAt: Number(r.updated_at), photo: r.photo ?? null,
 })
 
 // Même nettoyage que l'ancien serveur, avant l'envoi.
@@ -97,7 +97,8 @@ export async function saveRecipe(code: string, recipe: RecipeInput, id?: string)
   return data as Result
 }
 
-export async function removeRecipe(code: string, id: string): Promise<{ ok: boolean; error?: string }> {
+export async function removeRecipe(code: string, id: string, photo?: string | null): Promise<{ ok: boolean; error?: string }> {
+  if (photo) await photoCall({ code, action: 'remove', id }).catch(() => undefined)
   const { data, error } = await supabase.rpc('remove_recipe', { code, recipe_id: id })
   if (error) throw error
   if ((data as { ok: boolean }).ok) notifyChanged()
@@ -108,4 +109,47 @@ export async function readRecipes(args: { code: string; text?: string; images?: 
   const { data, error } = await supabase.functions.invoke('extract', { body: args })
   if (error) return { ok: false, error: 'ai' }
   return data
+}
+
+// --- Photos des plats (stockage privé, via la fonction Edge « photo ») ---
+type PhotoReply = { ok: true; urls?: Record<string, string>; path?: string; url?: string | null } | { ok: false; error: string }
+async function photoCall(body: Record<string, unknown>): Promise<PhotoReply> {
+  const { data, error } = await supabase.functions.invoke('photo', { body })
+  if (error) return { ok: false, error: 'network' }
+  return data as PhotoReply
+}
+
+const urlCache = new Map<string, string>()
+
+// Liens d'affichage des photos de la liste : demandés en une fois, gardés en mémoire (valables 7 jours).
+export function usePhotoUrls(code: string | null, paths: string[]): Record<string, string> {
+  const [urls, setUrls] = useState<Record<string, string>>(() => Object.fromEntries(urlCache))
+  const key = paths.join('|')
+  useEffect(() => {
+    if (!code) return
+    const missing = paths.filter((p) => !urlCache.has(p))
+    if (!missing.length) { setUrls(Object.fromEntries(urlCache)); return }
+    let alive = true
+    photoCall({ code, action: 'urls', paths: missing }).then((r) => {
+      if (!r.ok || !r.urls) return
+      for (const [p, u] of Object.entries(r.urls)) urlCache.set(p, u)
+      if (alive) setUrls(Object.fromEntries(urlCache))
+    }).catch(() => undefined)
+    return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [code, key])
+  return urls
+}
+
+export async function setPhoto(code: string, id: string, jpegBase64: string): Promise<{ ok: boolean; error?: string }> {
+  const r = await photoCall({ code, action: 'set', id, image: jpegBase64 })
+  if (r.ok && r.path && r.url) urlCache.set(r.path, r.url)
+  if (r.ok) notifyChanged()
+  return r.ok ? { ok: true } : { ok: false, error: r.error }
+}
+
+export async function removePhoto(code: string, id: string): Promise<{ ok: boolean; error?: string }> {
+  const r = await photoCall({ code, action: 'remove', id })
+  if (r.ok) notifyChanged()
+  return r.ok ? { ok: true } : { ok: false, error: r.error }
 }
